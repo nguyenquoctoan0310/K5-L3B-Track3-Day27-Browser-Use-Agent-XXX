@@ -47,13 +47,64 @@ def _extract_action(resp: Any) -> dict[str, Any] | None:
     return dict(obj) if isinstance(obj, Mapping) else None
 
 
-def _problem(action: dict[str, Any] | None, snapshot: Snapshot) -> str:
+_LOOP_WINDOW = 5
+_LOOP_MAX_REPEAT = 2
+
+
+def _recent_fingerprints(ctx: Mapping[str, Any]) -> list[str]:
+    """Vân tay các thao tác gần nhất trong CÙNG phòng (dựa vào `tried_actions_log` do runtime ghi)."""
+    memory = ctx.get("memory") or {}
+    log = memory.get("tried_actions_log") if isinstance(memory, Mapping) else None
+    if not isinstance(log, list) or not log:
+        return []
+    room = (log[-1] or {}).get("room") if isinstance(log[-1], Mapping) else None
+    same_room = [e for e in log if isinstance(e, Mapping) and e.get("room") == room]
+    return [str(e.get("fingerprint") or "") for e in same_room[-_LOOP_WINDOW:]]
+
+
+def _action_fingerprint(action: Mapping[str, Any], snapshot: Snapshot) -> str:
+    refs = snapshot.get("refs") or []
+    ref_id = str(action.get("ref") or "").strip()
+    item = next((r for r in refs if r.get("ref") == ref_id), None)
+    if item is None:
+        name = str(action.get("name") or "").strip()
+        item = next((r for r in refs if name and r.get("name") == name), None)
+    if item is None:
+        return ""
+    return str(item.get("fingerprint") or f'{item.get("role")}|{item.get("name")}|{item.get("region", "")}')
+
+
+def _loop_problem(action: Mapping[str, Any], snapshot: Snapshot, recent: list[str]) -> str:
+    if str(action.get("type") or "") != "click_ref" or not recent:
+        return ""
+    fp = _action_fingerprint(action, snapshot)
+    if not fp:
+        return ""
+    n = recent.count(fp)
+    if n < _LOOP_MAX_REPEAT:
+        return ""
+    name = fp.split("|")[1] if "|" in fp else fp
+    return (
+        f"Bạn đã bấm «{name}» {n} lần trong {len(recent)} bước gần nhất mà trang không tiến triển. "
+        "KHÔNG lặp lại thao tác này. Đọc lại visible_text/verified_facts, rồi chọn bước khác giúp tiến tới "
+        "mục tiêu phòng (điền biểu mẫu bằng giá trị đã đọc, mở đồ vật chưa xem, hoặc bấm nút tiếp theo)."
+    )
+
+
+def _problem(action: dict[str, Any] | None, snapshot: Snapshot, vision_on: bool = False) -> str:
     """Trả mô tả lỗi (rỗng nếu hành động dùng được)."""
     if action is None:
         return "Đầu ra không phải JSON hợp lệ."
     atype = str(action.get("type") or "").strip()
     if atype not in _VALID_TYPES:
         return f"type {atype!r} không hợp lệ; chỉ dùng: {', '.join(sorted(_VALID_TYPES))}."
+    if atype == "visual_triage_shelf":
+        has_imgs = any(r.get("role") == "img" for r in (snapshot.get("refs") or []))
+        if not (vision_on and has_imgs):
+            return (
+                "visual_triage_shelf CHỈ dùng khi trang đang hiện kệ nhiều ảnh (role=img) cần đọc bằng thị giác. "
+                "Trang hiện tại không có kệ ảnh — hãy thao tác trực tiếp với interactive_refs."
+            )
     if atype in _REF_TYPES:
         refs = snapshot.get("refs") or []
         ref_id = str(action.get("ref") or "").strip()
@@ -82,6 +133,7 @@ def run_agent_step(
     send_img = bool(route.get("send_image", False) and not route.get("use_visual_decision", False))
     model = str(route.get("model") or "")
 
+    recent = _recent_fingerprints(ctx)
     best: dict[str, Any] | None = None
     feedback = ""
     for attempt in range(_MAX_CALLS):
@@ -108,10 +160,15 @@ def run_agent_step(
                 return best
             raise exc
         action = _extract_action(resp)
-        problem = _problem(action, snapshot)
+        problem = _problem(action, snapshot, bool(route.get("use_visual_decision")))
+        if not problem and action is not None:
+            problem = _loop_problem(action, snapshot, recent)
         if not problem:
             return action
-        if action is not None and str(action.get("type") or "") in _VALID_TYPES:
+        # Chỉ giữ làm phương án dự phòng các hành động không gây hại (không giữ visual_triage_shelf sai chỗ:
+        # runtime sẽ đánh trượt cả phòng với VISION_FAILED).
+        atype = str(action.get("type") or "") if action is not None else ""
+        if action is not None and atype in _VALID_TYPES and atype != "visual_triage_shelf":
             best = best or action
         feedback = problem
 
