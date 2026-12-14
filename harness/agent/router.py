@@ -137,7 +137,10 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
 
     # Bước đơn giản: tắt suy nghĩ (token suy nghĩ tính vào output, ~750 token/lượt ở mức "low").
     model, effort, why = CHEAP, "none", "bước đọc nhãn / thao tác đơn giản"
-    if context_id in ("khi_ap", "thu_ngan") or has_otp_input or has_alert:
+    # Phòng nhạy cảm chỉ tốn model tầm trung khi trang CÓ ô nhập liệu (điền / chọn thật sự);
+    # bước mở / cất đồ vật trong các phòng này vẫn là thao tác đơn giản → model rẻ (giá đầu vào rẻ gấp 3).
+    has_form = any(r.get("role") in _FORM_ROLES for r in refs)
+    if (context_id in ("khi_ap", "thu_ngan") and has_form) or has_otp_input or has_alert:
         model, effort, why = MID, "low", f"bối cảnh nhạy cảm ({context_id or 'otp'}), alert={has_alert}"
     # Buồng quy chế: bước QUYẾT ĐỊNH (trạm đã mở, có ô chọn) là chỗ dễ sai nhất trên đề lạ → model mạnh.
     # Các bước mở / cất hồ sơ vẫn dùng model rẻ. Cảm biến đã từ chối 1 lần → model mạnh nhất.
