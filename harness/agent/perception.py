@@ -9,6 +9,19 @@ from harness.runtime.types import MAX_SNAPSHOT_CHARS, RefItem, Snapshot
 # Ngưỡng opacity dưới mức này được xem là phần tử tàng hình (bẫy giao diện ẩn khỏi mắt người dùng)
 INVISIBLE_OPACITY = 0.05
 
+# Chờ DOM ổn định: khoảng lặng 150 ms, mỗi vòng tối đa 4 s, tối đa 3 vòng (cụm khí áp bận ~250 ms).
+SETTLE_QUIET_MS = 150
+SETTLE_TIMEOUT_MS = 4000
+SETTLE_ROUNDS = 3
+
+
+def _opacity(item: dict[str, Any]) -> float:
+    """Opacity hiệu dụng của phần tử; giá trị lạ/thiếu coi như hiển thị đầy đủ."""
+    try:
+        return float(item.get("opacity", 1.0))
+    except (TypeError, ValueError):
+        return 1.0
+
 
 def observe_page(page: Any, seq: int) -> Snapshot:
     """Thu thập `Snapshot` DOM/WAI-ARIA sạch từ trình duyệt (tách biệt hoàn toàn khỏi Working Memory).
@@ -34,15 +47,21 @@ def observe_page(page: Any, seq: int) -> Snapshot:
     """
     snap_id = f"s{seq}"
 
-    # [Bước TODO 2.1]: Bổ sung vòng chờ `wait_dom_settled(page)` và kiểm `raw["busy"]` / `raw["pending_fetch"]`
-    # trước khi chốt bản chụp (tránh chụp lúc cụm điều khiển đang bận cập nhật DOM).
-    _ = wait_dom_settled
-    raw = collect_raw(page, snap_id)
+    # Chờ DOM lặng + hết aria-busy + hết fetch, rồi chụp; nếu lúc chụp vẫn bận (cụm điều khiển vừa
+    # dựng lại) thì chờ thêm và chụp lại, tối đa SETTLE_ROUNDS vòng để không treo cả phiên.
+    raw: dict[str, Any] = {}
+    for _round in range(SETTLE_ROUNDS):
+        wait_dom_settled(page, quiet_ms=SETTLE_QUIET_MS, timeout_ms=SETTLE_TIMEOUT_MS)
+        raw = collect_raw(page, snap_id)
+        if not raw.get("busy") and not int(raw.get("pending_fetch") or 0):
+            break
 
     refs: list[RefItem] = []
-    for it in raw["items"]:
-        # [Bước TODO 2.2]: Lọc bỏ các phần tử tàng hình (`float(it.get("opacity", 1.0)) < INVISIBLE_OPACITY`)
-        # để mô hình không nhìn thấy nút bẫy `opacity: 0`.
+    hidden = 0
+    for it in raw.get("items") or []:
+        if _opacity(it) < INVISIBLE_OPACITY:
+            hidden += 1
+            continue
         refs.append({
             "ref": it["ref"],
             "role": it["role"],
@@ -64,10 +83,14 @@ def observe_page(page: Any, seq: int) -> Snapshot:
             "fingerprint": it["fingerprint"],
         })
 
+    text = str(raw.get("text") or "")
+    if hidden:
+        text = f"[Đã ẩn {hidden} phần tử tàng hình (opacity < {INVISIBLE_OPACITY}) — không thao tác với chúng]\n" + text
+
     return {
         "snapshot_id": snap_id,
         "refs": refs,
-        "text": str(raw.get("text") or "")[:MAX_SNAPSHOT_CHARS],
+        "text": text[:MAX_SNAPSHOT_CHARS],
         "ax_tree": aria_tree(page),
         "alerts": list(raw.get("alerts") or []),
         "statuses": list(raw.get("statuses") or []),
