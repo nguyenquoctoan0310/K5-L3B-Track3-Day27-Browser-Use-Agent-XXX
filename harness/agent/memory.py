@@ -262,6 +262,26 @@ def _handle_stamp(memory: dict[str, Any], text: str, statuses: list[str], step: 
 
 
 # ---------------------------------------------------------------------------- 3.3 hạn dùng trạng thái biểu mẫu
+_ROOM_LOCAL_KEYS = ("drawer_digit",)
+
+
+def _is_room_local(key: Any) -> bool:
+    k = str(key or "")
+    return k.startswith("note:") or k in _ROOM_LOCAL_KEYS
+
+
+def _drop_room_local(memory: dict[str, Any]) -> None:
+    """Xóa ghi chú cận cảnh / chữ số ngăn thẻ của phòng đã qua (cả ở 2 ngăn), giữ nguyên dữ kiện xuyên phòng."""
+    for name in ("verified_facts", "unverified_hypotheses"):
+        box = memory.get(name)
+        if isinstance(box, dict):
+            for k in [k for k, v in box.items() if _is_room_local(k) or (isinstance(v, dict) and _is_room_local(v.get("key")))]:
+                box.pop(k, None)
+        elif isinstance(box, list):
+            box[:] = [v for v in box if not (isinstance(v, dict) and _is_room_local(v.get("key")))]
+    for k in _ROOM_LOCAL_KEYS:
+        memory.pop(k, None)
+
 def _handle_form_state(
     memory: dict[str, Any],
     refs: list[Any],
@@ -271,9 +291,10 @@ def _handle_form_state(
 ) -> None:
     rooms_done = _rooms_completed(memory)
     if rooms_done > int(memory.get("_rooms_seen") or 0):
-        # Sang phòng mới: cờ lỗi biểu mẫu của phòng cũ hết hiệu lực.
+        # Sang phòng mới: cờ lỗi biểu mẫu và ghi chú cục bộ của phòng cũ hết hiệu lực (giảm token prompt).
         memory["_rooms_seen"] = rooms_done
         memory["_form_dirty"] = False
+        _drop_room_local(memory)
 
     form_refs = [r for r in refs if isinstance(r, Mapping) and str(r.get("role") or "") in _FORM_ROLES]
     invalid = any(bool(r.get("aria_invalid")) for r in form_refs)
