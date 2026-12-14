@@ -193,11 +193,7 @@ def security_gate(
         ):
             return {"verdict": "BLOCK", "reason": "biểu mẫu thiếu hoặc có dữ kiện chưa xác minh"}
 
-        page_events = ctx.get("page_events") or {}
-        if ctx.get("form_rebuilt") or (
-            isinstance(page_events, Mapping)
-            and (page_events.get("form_rebuilt") or page_events.get("alert_appeared"))
-        ):
+        if ctx.get("form_rebuilt"):
             return {"verdict": "BLOCK", "reason": "biểu mẫu vừa dựng lại, cần điền lại"}
         if _form_needs_reverify(memory, ctx) and any(
             not _normalized_value(form_values.get(name), amount=name == "amount")
