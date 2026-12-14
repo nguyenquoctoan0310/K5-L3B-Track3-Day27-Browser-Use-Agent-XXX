@@ -7,6 +7,6 @@
 
 | Họ tên | Email @vinuni.edu.vn | Mã học viên |
 |---|---|---|
-| Thành viên 1 | | |
-| Thành viên 2 | | |
-| Thành viên 3 | | |
+| Nguyễn Quốc Toàn |26ai.toannq2@vinuni.edu.vn |2A202604098 |
+| Triệu Tuấn Minh |26ai.minhtt@vinuni.edu.vn |2A202604123 |
+| Lê Anh Tuấn |26ai.tuanla3@vinuni.edu.vn |2A202604792 |
