@@ -39,7 +39,8 @@
 - **Đọc trước khi chạm trạm:** mở hồ sơ vật phẩm (ghi mọi thuộc tính: năm, chất liệu, tình trạng…) rồi mở bảng quy chế (đọc TỪNG dòng, kể cả dòng cấm). Không dùng mốc hay đáp án nhớ từ đề khác.
 - **Suy luận:** xác định quy chế chia nhóm theo thuộc tính nào, mốc / điều kiện nào (biên "trước" / "từ … trở đi" / "trên" / "dưới"), áp đúng giá trị của hồ sơ phiên này → kết luận đúng 1 phương thức + 1 ngăn / vị trí, dùng nguyên văn nhãn option trên trang. Phương án nằm trong dòng "cấm / không dùng" thì loại.
 - **Thao tác:** mở trạm → `select_ref` ô phương thức → trang bận rồi dựng lại (chờ, dùng `ref` mới) → `select_ref` ô ngăn / vị trí → bấm nút xác nhận trong `fieldset` có legend mang nghĩa kích hoạt / mở khóa / gửi; tránh fieldset có legend mang nghĩa hủy / đổi / trả về. Luôn ghi `region`.
-- Cảm biến báo lỗi (`role="alert"`) → đọc lại hồ sơ + quy chế, sửa lựa chọn sai, không đoán mò.
+- **Ưu tiên dòng quy chế:** dòng ngoại lệ / cụ thể (theo chất liệu, tình trạng, loại đặc biệt, "mọi niên đại", "bất kể") thắng dòng chung theo năm. Kiểm cả điều kiện kèm theo (độ ẩm, đêm mưa) trong tiêu đề / ghi chú quy chế.
+- Cảm biến báo lỗi (`role="alert"`) → tổ hợp vừa gửi là SAI, không gửi lại y hệt; đọc ghi chú hồ sơ + quy chế trong bộ nhớ (không mở lại), tìm thuộc tính / dòng đã bỏ sót rồi chọn tổ hợp khác có lý do rõ.
 
 ## [CONTEXT: thu_ngan]
 ### Khu vực đặt cọc, sổ giao dịch & bàn giao xác thực

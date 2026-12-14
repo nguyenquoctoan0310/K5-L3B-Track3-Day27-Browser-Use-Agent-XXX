@@ -180,7 +180,10 @@ def run_agent_step(
     recent = _recent_fingerprints(ctx)
     best: dict[str, Any] | None = None
     feedback = ""
-    for attempt in range(_MAX_CALLS):
+    # Gần cạn tiền / lượt gọi: bớt gọi lại để phòng sau vẫn còn ngân sách.
+    budget = ctx.get("budget_remaining_usd")
+    max_calls = 2 if isinstance(budget, (int, float)) and budget < 0.10 else _MAX_CALLS
+    for attempt in range(max_calls):
         if attempt == 2 and model in _UPGRADE:
             model = _UPGRADE[model]
         user_text = base_text if not feedback else (
