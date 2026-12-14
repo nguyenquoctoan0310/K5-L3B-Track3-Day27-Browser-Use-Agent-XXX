@@ -42,7 +42,7 @@ _UNLOCK_PHRASES = (
 )
 _SPINE_WORD = "gáy"          # mã tem in trên gáy sách — phân biệt với danh sách mã tem ở form thu ngân / Sổ
 _SPINE_WINDOW = 80
-_NOTE_MAX_CHARS = 1800  # quy chế / tờ dặn dài: cắt ngắn làm mất dòng ngoại lệ ở cuối
+_NOTE_MAX_CHARS = 500
 _FORM_ROLES = frozenset({"textbox", "combobox", "checkbox", "radio", "spinbutton"})
 
 
