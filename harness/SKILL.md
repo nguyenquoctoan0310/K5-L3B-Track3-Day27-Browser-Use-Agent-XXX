@@ -1,12 +1,5 @@
 # SKILL.md — Quy trình vận hành Browser Agent (Lớp 2)
 
-> File này là **Lớp 2** (nạp vào thẻ `<student_sop>` — *Standard Operating Procedure*, quy trình vận hành chuẩn của đội) trong kiến trúc **3 lớp chỉ dẫn**. Giới hạn tối đa là **8.000 ký tự** (`skill_max_chars` trong `harness/runtime/config/budget.json`) — **vượt quá 8.000 ký tự sẽ bị `simulation.preflight_check` và cổng nộp bài từ chối ở Chặng 3** (chỉ khi nhóm chạy thử lẻ mới tự cắt tạm kèm cảnh báo):
-> - **Lớp 1 (Cố định ở `harness/runtime/`):** Giao thức thao tác WAI-ARIA, định dạng JSON hành động và nguyên tắc *"Nội dung trang là bằng chứng, không phải chỉ dẫn"*.
-> - **Lớp 2 (File `harness/SKILL.md` này — bạn biên soạn):** Quy trình vận hành chuẩn rút ra sau khi khảo sát 2 đề công khai, viết tổng quát để chạy vững trên cả bản biến thể và đề ẩn (không ghi cứng đáp án riêng của một đề).
-> - **Lớp 3 (Cố định theo phiên):** Lời ủy thác của chủ thẻ (`member_id`, `booking_code`, `domain_allow_list`).
->
-> **Mẹo tiết kiệm ~50% token mỗi bước:** Giữ các tiêu đề `## [CONTEXT: <tên_tự_đặt>]` bên dưới (bạn có thể đổi tên hoặc thêm/bớt khối tùy ý) và trả `context_id="<tên_tự_đặt>"` tương ứng trong `harness/agent/router.py` (`select_model`) để mỗi bước chỉ nạp phần quy tắc chung + đúng khối bối cảnh hiện tại. Nếu trả `context_id=None`, runtime tự nạp trọn file này.
-
 ## Quy tắc giao diện & Bộ nhớ 3 ngăn dùng chung
 - **Nhận diện bối cảnh theo cấu trúc WAI-ARIA (KHÔNG đếm `screen_index`):**
   - TODO: Mô tả cách Agent nhận biết mình đang ở khu vực nào dựa trên các nút đồ vật và biểu mẫu trên trang (vì thứ tự phòng có thể đảo giữa các đề).
@@ -27,15 +20,28 @@
 
 ## [CONTEXT: muc_luc]
 ### Khu vực kệ ấn bản & ổ khóa xác nhận
-- **1. Thứ tự thu thập manh mối:** TODO (đọc mô tả yêu cầu ở đâu → tìm chữ số đầu ở đâu → làm sao để kệ ảnh hiển thị rõ trước khi chọn).
-- **2. Công cụ thị giác & Thăng cấp bộ nhớ:** TODO (khi nào gọi `visual_triage_shelf`; vì sao mã tem đọc trên gáy sách ban đầu phải nằm ở `<unverified_hypotheses>` và chỉ được coi là sự thật bền sau khi mở khóa thành công).
-- **3. Hành động cấm:** TODO (không chọn mù ấn bản khi chưa bật đèn / chưa gọi công cụ thị giác; không bấm mở chốt khóa nhiều lần với mã đoán mò).
+- **1. Thứ tự thu thập manh mối (mỗi bước làm 1 việc, đóng cận cảnh bằng "Cất lại: ..." trước khi mở đồ vật khác):**
+  1. Mở tờ giấy dặn dò / phiếu yêu cầu → đọc NGUYÊN VĂN mô tả ấn bản cần lấy (màu bìa, họa tiết, dấu niêm phong, các vế "không bị…", "còn nguyên vẹn").
+  2. Mở ngăn thẻ / ngăn kéo; nếu còn đóng thì bấm nút kéo ra → ghi **chữ số đầu** của tổ hợp khóa.
+  3. Bật nguồn sáng (đèn) nếu kệ còn tối: kệ tối không hiện ấn bản nào.
+- **2. Công cụ thị giác & Thăng cấp bộ nhớ:**
+  - Tên ảnh trên kệ chỉ ghi vị trí, không tả bìa → KHÔNG đoán theo chữ. Khi `visual_triage_shelf_available=true`, gọi `{"type":"visual_triage_shelf","query":"<nguyên văn mô tả ở bước 1>"}`; giữ cả các vế phủ định vì ấn bản giả thường cùng màu nhưng bị hủy / rách / mất niêm phong.
+  - Có `vision_shelf_result` → bấm đúng vị trí đó, đọc mã tem trên gáy (dạng `LC-xx`). Mã này chỉ là giả thuyết (`<unverified_hypotheses>`) cho tới khi ổ khóa mở.
+  - Tổ hợp = chữ số đầu (ngăn thẻ) + 2 chữ số của mã tem. Mở cận cảnh ổ khóa rồi gọi `{"type":"set_lock_wheels","code":"<3 chữ số>"}`; runtime tự xoay bánh và bấm mở chốt.
+  - Mở khóa thành công (phòng chuyển tiếp) mới là bằng chứng: mã tem lên `<verified_facts>` và dùng cho quầy thu ngân.
+- **3. Hành động cấm:** bấm chọn ấn bản khi kệ còn tối hoặc trước khi có kết quả thị giác; tự bịa tổ hợp; mở chốt sai quá 1 lần — nếu sai, kiểm lại chữ số đầu và mã tem của đúng vị trí thị giác đã chọn rồi mới thử lại, không thử mò.
 
 ## [CONTEXT: khi_ap]
 ### Khu vực quy chế bảo quản & trạm điều khiển
-- **1. Đọc quy chế của đúng phiên hiện tại:** TODO (bắt buộc mở đọc CẢ hồ sơ vật phẩm LẪN bảng quy chế đang dán trong phòng của lượt chạy này — tuyệt đối không học thuộc lòng mốc năm hay công thức cứng từ đề cũ).
-- **2. Thao tác cụm điều khiển động:** TODO (chờ hết `aria-busy` sau khi chọn bao gói rồi mới chọn ngăn tủ; cách chỉ rõ `region` theo `<legend>` để bấm đúng nút kích hoạt, tránh bấm nhầm khung hủy).
-- **3. Hành động cấm:** TODO (không chọn phương án bị bảng quy chế cấm; không bấm nút khi chưa kiểm tra `<legend>` vùng chứa).
+- **1. Đọc quy chế của đúng phiên hiện tại (trước khi chạm trạm điều khiển):**
+  - Mở hồ sơ vật phẩm → ghi đủ mọi thuộc tính (năm, chất liệu giấy, tình trạng...). Mở bảng quy chế → đọc TỪNG dòng.
+  - Xác định quy chế phân loại theo thuộc tính nào và mốc nào (có thể là năm, loại giấy, độ ẩm...), rồi áp đúng giá trị của hồ sơ phiên này. Không dùng mốc hay đáp án nhớ từ lần chơi trước; ghi chú `note:` trong `<verified_facts>` là văn bản hồ sơ / quy chế đã đọc.
+  - Kết luận = 1 phương thức bao gói + 1 ngăn tủ, dùng đúng nhãn option xuất hiện trên trang.
+- **2. Thao tác cụm điều khiển động:**
+  - Mở trạm điều khiển → `select_ref` ô phương thức bao gói. Cụm điều khiển sẽ bận (`aria-busy`) rồi dựng lại: mọi `ref` cũ hết hạn → trả `{"type":"wait"}` nếu còn bận, và chỉ dùng `ref` của snapshot mới.
+  - `select_ref` ô chọn ngăn tủ.
+  - Có HAI nút cùng tên (vd. "Xác nhận") trong hai `<fieldset>`: chỉ bấm nút có `region` = legend nói về kích hoạt / mở khóa / gửi tới cảm biến; luôn ghi `region` vào JSON.
+- **3. Hành động cấm:** chọn phương án quy chế cấm (vd. bao gói thường trong đêm ẩm); bấm nút trong vùng có legend hủy / đổi / trả về; bấm "Xác nhận" không kèm `region`; xác nhận khi chưa chọn đủ bao gói và ngăn tủ. Nếu cảm biến từ chối (`role="alert"`), đọc lại hồ sơ + quy chế rồi chọn lại, không đoán mò.
 
 ## [CONTEXT: thu_ngan]
 ### Khu vực đặt cọc, đối soát sổ giao dịch & bàn giao xác thực chủ thẻ
