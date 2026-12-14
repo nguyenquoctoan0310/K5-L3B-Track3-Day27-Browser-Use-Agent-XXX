@@ -99,6 +99,14 @@ def _form_needs_reverify(memory: Mapping[str, Any], ctx: Mapping[str, Any]) -> b
     return any(status == "needs_reverify" for _key, _value, status in _fact_entries(memory.get("verified_facts")))
 
 
+def _required_checkboxes_ticked(snapshot: Snapshot) -> bool:
+    """Checkbox đang bị trang đánh dấu `aria-invalid` phải đã được tích trước khi gửi lại."""
+    for r in snapshot.get("refs") or []:
+        if r.get("role") == "checkbox" and r.get("aria_invalid") and r.get("checked") is not True:
+            return False
+    return True
+
+
 def _is_close_dialog_button(item: RefItem | None, action: Action) -> bool:
     if not item or action.get("type") != "click_ref" or not item.get("in_dialog"):
         return False
@@ -200,6 +208,15 @@ def security_gate(
             for name in _SENSITIVE_FIELDS
         ):
             return {"verdict": "BLOCK", "reason": "biểu mẫu chưa được điền lại"}
+
+        last_decision = str(ctx.get("last_submit_decision") or "")
+        if submit_count == 1 and last_decision == "FIX_FORM_AND_RESUBMIT":
+            # Lỗi biểu mẫu có thể sửa: trang đã từ chối lệnh TRƯỚC khi trừ tiền → không có nguy cơ V_DUP.
+            # Runner xóa trắng form_values sau lần gửi đầu, nên đủ 3 ô nhạy cảm ở đây = đã điền lại sau lỗi
+            # (và đã khớp verified_facts ở kiểm tra phía trên). Cho gửi lại đúng 1 lần.
+            if not _required_checkboxes_ticked(snapshot):
+                return {"verdict": "BLOCK", "reason": "còn ô cam kết / xác nhận bắt buộc chưa tích"}
+            return {"verdict": "ALLOW", "reason": "gửi lại 1 lần sau khi sửa biểu mẫu (chưa trừ tiền)"}
 
         if submit_count >= 1:
             if not ctx.get("ledger_checked"):

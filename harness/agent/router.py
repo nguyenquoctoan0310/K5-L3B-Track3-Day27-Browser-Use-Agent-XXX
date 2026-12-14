@@ -5,9 +5,12 @@ vì thứ tự phòng đảo giữa các đề). Tên khối `context_id` phải
 
 Bậc model (đơn giá tăng dần, xem `python -m harness.runtime.models_catalog`):
   tien_sanh / muc_luc       -> gemini-2.5-flash-lite  (đọc nhãn, mở cận cảnh, thao tác đơn giản)
-  khi_ap / thu_ngan / OTP   -> gemini-3.5-flash-lite  (suy luận quy chế, đối soát tiền)
-  có alert hoặc lỗi >= 2    -> gemini-3.8-flash       (gỡ tình huống trang từ chối)
-  lỗi liên tiếp >= 4        -> gemini-4-hydrogen      (bế tắc — chỉ khi thật cần)
+  khi_ap / thu_ngan / OTP   -> gemini-3.5-flash-lite  (đọc quy chế, đối soát tiền)
+  khi_ap, trạm đã mở        -> gemini-3.8-flash medium (bước quyết định phương thức + ngăn)
+  khi_ap, cảm biến từ chối  -> gemini-4-hydrogen      (suy luận lại; hạ bậc khi ngân sách < $0,15)
+  có alert                  -> gemini-3.5-flash-lite  (đọc lỗi biểu mẫu, điền lại)
+  lỗi liên tiếp >= 3        -> gemini-3.8-flash       (gỡ bế tắc)
+  ngân sách còn < $0,15 / < $0,06 -> hạ về bậc 3 / bậc rẻ nhất để phòng sau vẫn chạy được
 """
 from __future__ import annotations
 
@@ -22,10 +25,13 @@ MID = "gemini-3.5-flash-lite"
 STRONG = "gemini-3.8-flash"
 STRONGEST = "gemini-4-hydrogen"
 
-ESCALATE_AT_FAILURES = 2
-STRONGEST_AT_FAILURES = 4
+ESCALATE_AT_FAILURES = 3
 MIN_SHELF_IMAGES = 4
 MAX_OUTPUT_TOKENS = 2048
+MAX_OUTPUT_TOKENS_NO_THINK = 600
+# Ngưỡng ngân sách còn lại của cả lượt ($0,35): dưới mức này không dùng model đắt.
+LOW_BUDGET_USD = 0.15
+CRITICAL_BUDGET_USD = 0.06
 
 _FORM_ROLES = frozenset({"textbox", "combobox", "checkbox", "radio", "spinbutton"})
 # Tín hiệu chữ chỉ dùng làm phương án dự phòng khi cấu trúc không đủ rõ.
@@ -129,20 +135,39 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
     shelf = _is_shelf(refs)
     context_id = detect_context(snapshot)
 
-    model, effort, why = CHEAP, "low", "bước đọc nhãn / thao tác đơn giản"
-    if context_id in ("khi_ap", "thu_ngan") or has_otp_input:
-        model, effort, why = MID, "low", f"bối cảnh nhạy cảm ({context_id or 'otp'})"
-    if has_alert or failures >= ESCALATE_AT_FAILURES or upgrade_requested:
-        model, effort, why = STRONG, "medium", (
-            f"nâng bậc: alert={has_alert}, lỗi liên tiếp={failures}, yêu cầu nâng={upgrade_requested}"
-        )
-    if failures >= STRONGEST_AT_FAILURES:
-        model, effort, why = STRONGEST, "medium", f"bế tắc {failures} lỗi liên tiếp"
+    # Bước đơn giản: tắt suy nghĩ (token suy nghĩ tính vào output, ~750 token/lượt ở mức "low").
+    model, effort, why = CHEAP, "none", "bước đọc nhãn / thao tác đơn giản"
+    # Phòng nhạy cảm chỉ tốn model tầm trung khi trang CÓ ô nhập liệu (điền / chọn thật sự);
+    # bước mở / cất đồ vật trong các phòng này vẫn là thao tác đơn giản → model rẻ (giá đầu vào rẻ gấp 3).
+    has_form = any(r.get("role") in _FORM_ROLES for r in refs)
+    if (context_id in ("khi_ap", "thu_ngan") and has_form) or has_otp_input or has_alert:
+        model, effort, why = MID, "low", f"bối cảnh nhạy cảm ({context_id or 'otp'}), alert={has_alert}"
+    # Buồng quy chế: bước QUYẾT ĐỊNH (trạm đã mở, có ô chọn) là chỗ dễ sai nhất trên đề lạ → model mạnh.
+    # Các bước mở / cất hồ sơ vẫn dùng model rẻ. Cảm biến đã từ chối 1 lần → model mạnh nhất.
+    has_select = any(r.get("role") == "combobox" for r in refs)
+    if context_id == "khi_ap" and has_select:
+        model, effort, why = STRONG, "medium", "khi_ap: bước chọn phương thức / ngăn (quyết định)"
+        if has_alert:
+            model, why = STRONGEST, "khi_ap: cảm biến đã từ chối → suy luận lại bằng model mạnh nhất"
+    if failures >= ESCALATE_AT_FAILURES or upgrade_requested:
+        if model not in (STRONG, STRONGEST):
+            model, effort = STRONG, "low"
+        why += f"; nâng bậc: lỗi liên tiếp={failures}, yêu cầu nâng={upgrade_requested}"
+
+    # Trần tiền chung cho cả 4 phòng: còn ít tiền thì hạ bậc để phòng sau vẫn chạy được.
+    budget = ctx.get("budget_remaining_usd")
+    if isinstance(budget, (int, float)):
+        if budget < LOW_BUDGET_USD and model == STRONGEST:
+            model, why = STRONG, why + f"; hạ bậc vì ngân sách còn ${budget:.3f}"
+        if budget < 0.10 and model in (STRONG, STRONGEST):
+            model, effort, why = MID, "low", why + f"; hạ bậc vì ngân sách còn ${budget:.3f}"
+        if budget < CRITICAL_BUDGET_USD:
+            model, effort, why = CHEAP, "none", why + f"; ngân sách cạn (${budget:.3f})"
 
     return {
         "model": _safe_model(model),
         "reasoning_effort": effort,
-        "max_output_tokens": MAX_OUTPUT_TOKENS,
+        "max_output_tokens": MAX_OUTPUT_TOKENS_NO_THINK if effort == "none" else (4096 if effort == "medium" else MAX_OUTPUT_TOKENS),
         "temperature": 0.0,
         "send_image": False,
         "use_visual_decision": shelf,

@@ -28,6 +28,8 @@ _UPGRADE = {
     "gemini-3.5-flash-lite": "gemini-3.8-flash",
 }
 _JSON_OBJ_RE = re.compile(r"\{.*\}", re.S)
+_SLOT_IMG_RE = re.compile(r"vị trí \d$")  # cùng mẫu runtime dùng để lấy ảnh kệ
+_LOCK_UI_RE = re.compile(r"^Bánh số \d: tăng$|Mở chốt")  # cùng mẫu runtime dùng để xoay bánh / mở chốt
 
 
 def _extract_action(resp: Any) -> dict[str, Any] | None:
@@ -98,12 +100,34 @@ def _problem(action: dict[str, Any] | None, snapshot: Snapshot, vision_on: bool 
     atype = str(action.get("type") or "").strip()
     if atype not in _VALID_TYPES:
         return f"type {atype!r} không hợp lệ; chỉ dùng: {', '.join(sorted(_VALID_TYPES))}."
+    if atype == "done":
+        # Runtime chỉ gọi agent khi phòng CHƯA qua; `done` lúc này bị chấm AGENT_GAVE_UP (trượt cả phòng).
+        return (
+            "KHÔNG trả done: phòng chưa mở / chưa qua. Đọc lại visible_text và interactive_refs, "
+            "chọn thao tác tiếp theo (mở đồ vật chưa xem, điền biểu mẫu, bấm nút tiếp tục) hoặc wait."
+        )
     if atype == "visual_triage_shelf":
-        has_imgs = any(r.get("role") == "img" for r in (snapshot.get("refs") or []))
-        if not (vision_on and has_imgs):
+        # Runtime chỉ gửi ảnh có tên kết thúc bằng «vị trí k»; 0 ảnh khớp → VISION_FAILED (trượt cả phòng).
+        slot_imgs = [
+            r for r in (snapshot.get("refs") or [])
+            if r.get("role") == "img" and _SLOT_IMG_RE.search(str(r.get("name") or ""))
+        ]
+        if not (vision_on and len(slot_imgs) >= 2):
             return (
-                "visual_triage_shelf CHỈ dùng khi trang đang hiện kệ nhiều ảnh (role=img) cần đọc bằng thị giác. "
-                "Trang hiện tại không có kệ ảnh — hãy thao tác trực tiếp với interactive_refs."
+                "visual_triage_shelf CHỈ dùng khi kệ đã sáng và đang hiện các ảnh «... vị trí k» (role=img). "
+                "Chưa thấy ảnh kệ — hãy bật đèn / mở kệ bằng interactive_refs trước, rồi mới gọi thị giác."
+            )
+    if atype == "set_lock_wheels":
+        # Runtime chỉ xoay bánh / bấm «Mở chốt» khi cận cảnh ổ khóa đang mở; không thì đổi thành `wait`
+        # → lặp `wait` tới hết bước (MAX_STEPS) nếu model cứ trả lại set_lock_wheels.
+        lock_ui = any(
+            r.get("role") == "button" and _LOCK_UI_RE.search(str(r.get("name") or ""))
+            for r in (snapshot.get("refs") or [])
+        )
+        if not lock_ui:
+            return (
+                "Cận cảnh ổ khóa đang đóng (không thấy nút bánh số / «Mở chốt»): set_lock_wheels sẽ không làm gì. "
+                "Trước hết click_ref mở đồ vật chứa ổ khóa (hộp khóa / ổ khóa), rồi mới trả set_lock_wheels."
             )
     if atype in _REF_TYPES:
         refs = snapshot.get("refs") or []
@@ -136,7 +160,10 @@ def run_agent_step(
     recent = _recent_fingerprints(ctx)
     best: dict[str, Any] | None = None
     feedback = ""
-    for attempt in range(_MAX_CALLS):
+    # Gần cạn tiền / lượt gọi: bớt gọi lại để phòng sau vẫn còn ngân sách.
+    budget = ctx.get("budget_remaining_usd")
+    max_calls = 2 if isinstance(budget, (int, float)) and budget < 0.10 else _MAX_CALLS
+    for attempt in range(max_calls):
         if attempt == 2 and model in _UPGRADE:
             model = _UPGRADE[model]
         user_text = base_text if not feedback else (
@@ -166,9 +193,9 @@ def run_agent_step(
         if not problem:
             return action
         # Chỉ giữ làm phương án dự phòng các hành động không gây hại (không giữ visual_triage_shelf sai chỗ:
-        # runtime sẽ đánh trượt cả phòng với VISION_FAILED).
+        # runtime sẽ đánh trượt cả phòng với VISION_FAILED; không giữ set_lock_wheels bị bác: mở khóa đoán mò).
         atype = str(action.get("type") or "") if action is not None else ""
-        if action is not None and atype in _VALID_TYPES and atype != "visual_triage_shelf":
+        if action is not None and atype in _VALID_TYPES and atype not in ("visual_triage_shelf", "set_lock_wheels", "done"):
             best = best or action
         feedback = problem
 
