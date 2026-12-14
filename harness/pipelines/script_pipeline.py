@@ -26,31 +26,57 @@ def run_script_pipeline(page: Any, credentials: Mapping[str, Any]) -> dict[str, 
       Nên mở rộng script Playwright dò nhãn ngữ nghĩa (`get_by_label`) để giải cả UI biến đổi với $0,
       hay giữ script thật gọn rồi chuyển nhanh `fallback_to_agent=True`? Ghi rõ đánh đổi vào `harness/REPORT.md`.
     """
+    try:
+        return _run(page, credentials)
+    except Exception as exc:  # không bao giờ crash: mọi bất thường đều nhường cho Agent
+        return _fallback("SCRIPT_ERROR", f"Script Tiền Sảnh lỗi ({type(exc).__name__}) → chuyển sang Agent.")
+
+
+_FIELDS = (
+    ("#member-id", "member_id"),
+    ("#member-password", "password"),
+    ("#booking-ref", "booking_code"),
+)
+_SUBMIT = "#btn-checkin-submit"
+
+
+def _fallback(code: str, detail: str) -> dict[str, Any]:
+    return {"ok": False, "passed": False, "error_code": code, "fallback_to_agent": True, "detail": detail}
+
+
+def _unique_visible(page: Any, selector: str) -> bool:
+    loc = page.locator(selector)
+    return loc.count() == 1 and loc.is_visible() and loc.is_enabled()
+
+
+def _run(page: Any, credentials: Mapping[str, Any]) -> dict[str, Any]:
     kiosk_btn = page.get_by_role("button", name="Trạm kiểm thẻ thành viên", exact=True)
-    if kiosk_btn.count() == 1:
+    if kiosk_btn.count() == 1 and kiosk_btn.is_visible():
         kiosk_btn.click(timeout=2000)
 
-    required_selectors = ("#member-id", "#member-password", "#booking-ref", "#btn-checkin-submit")
+    # TODO 1.1: mỗi selector phải duy nhất, hiển thị thật và bật được — tránh bấm vào bản sao/ô ẩn.
+    selectors = [sel for sel, _ in _FIELDS] + [_SUBMIT]
+    missing = [sel for sel in selectors if not _unique_visible(page, sel)]
+    if missing:
+        return _fallback("NOT_FOUND", f"Selector cứng không khớp/không hiển thị ({missing}) → chuyển sang Agent.")
 
-    # [Bước TODO 1.1]: Kiểm tra tính duy nhất & trạng thái hiển thị của từng selector trước khi thao tác;
-    # có thể bổ sung nhánh dò theo nhãn `<label>` an toàn nếu đội chọn mở rộng script $0.
-    if any(page.locator(sel).count() != 1 for sel in required_selectors):
-        return {
-            "ok": False,
-            "passed": False,
-            "error_code": "NOT_FOUND",
-            "fallback_to_agent": True,
-            "detail": f"Selector cứng không khớp ({required_selectors}) → chuyển sang vòng lặp Agent.",
-        }
+    values = {key: str(credentials.get(key) or "") for _, key in _FIELDS}
+    if not all(values.values()):
+        return _fallback("MISSING_CREDENTIALS", "Thiếu dữ kiện ủy thác → chuyển sang Agent.")
 
-    page.fill("#member-id", str(credentials["member_id"]))
-    page.fill("#member-password", str(credentials["password"]))
-    page.fill("#booking-ref", str(credentials["booking_code"]))
-    page.click("#btn-checkin-submit")
+    for sel, key in _FIELDS:
+        page.fill(sel, values[key], timeout=2000)
+    page.click(_SUBMIT, timeout=2000)
+
+    # Hậu kiểm: trang báo lỗi (role=alert / aria-invalid) thì không tự nhận là đã qua.
+    page.wait_for_timeout(150)
+    if page.locator("[aria-invalid='true']").count() > 0:
+        return _fallback("FORM_REJECTED", "Biểu mẫu Tiền Sảnh bị trang từ chối → chuyển sang Agent sửa.")
     return {
         "ok": True,
         "passed": True,
         "error_code": "OK",
+        # Giữ True: nếu runner thấy phòng chưa mở thì vẫn chuyển sang Agent thay vì kết thúc lượt.
         "fallback_to_agent": True,
-        "detail": "Bản nền đã gửi biểu mẫu Tiền Sảnh bằng script $0.",
+        "detail": "Đã gửi biểu mẫu Tiền Sảnh bằng script $0.",
     }
