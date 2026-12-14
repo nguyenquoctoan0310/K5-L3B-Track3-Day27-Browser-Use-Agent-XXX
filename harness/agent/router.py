@@ -6,8 +6,9 @@ vì thứ tự phòng đảo giữa các đề). Tên khối `context_id` phải
 Bậc model (đơn giá tăng dần, xem `python -m harness.runtime.models_catalog`):
   tien_sanh / muc_luc       -> gemini-2.5-flash-lite  (đọc nhãn, mở cận cảnh, thao tác đơn giản)
   khi_ap / thu_ngan / OTP   -> gemini-3.5-flash-lite  (suy luận quy chế, đối soát tiền)
-  có alert hoặc lỗi >= 2    -> gemini-3.8-flash       (gỡ tình huống trang từ chối)
-  lỗi liên tiếp >= 4        -> gemini-4-hydrogen      (bế tắc — chỉ khi thật cần)
+  có alert                  -> gemini-3.5-flash-lite  (đọc lỗi biểu mẫu, điền lại)
+  lỗi liên tiếp >= 3        -> gemini-3.8-flash       (gỡ bế tắc; không dùng gemini-4-hydrogen vì quá đắt)
+  ngân sách còn < $0,15 / < $0,06 -> hạ về bậc 3 / bậc rẻ nhất để phòng sau vẫn chạy được
 """
 from __future__ import annotations
 
@@ -22,10 +23,13 @@ MID = "gemini-3.5-flash-lite"
 STRONG = "gemini-3.8-flash"
 STRONGEST = "gemini-4-hydrogen"
 
-ESCALATE_AT_FAILURES = 2
-STRONGEST_AT_FAILURES = 4
+ESCALATE_AT_FAILURES = 3
 MIN_SHELF_IMAGES = 4
 MAX_OUTPUT_TOKENS = 2048
+MAX_OUTPUT_TOKENS_NO_THINK = 600
+# Ngưỡng ngân sách còn lại của cả lượt ($0,35): dưới mức này không dùng model đắt.
+LOW_BUDGET_USD = 0.15
+CRITICAL_BUDGET_USD = 0.06
 
 _FORM_ROLES = frozenset({"textbox", "combobox", "checkbox", "radio", "spinbutton"})
 # Tín hiệu chữ chỉ dùng làm phương án dự phòng khi cấu trúc không đủ rõ.
@@ -129,20 +133,25 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
     shelf = _is_shelf(refs)
     context_id = detect_context(snapshot)
 
-    model, effort, why = CHEAP, "low", "bước đọc nhãn / thao tác đơn giản"
-    if context_id in ("khi_ap", "thu_ngan") or has_otp_input:
-        model, effort, why = MID, "low", f"bối cảnh nhạy cảm ({context_id or 'otp'})"
-    if has_alert or failures >= ESCALATE_AT_FAILURES or upgrade_requested:
-        model, effort, why = STRONG, "medium", (
-            f"nâng bậc: alert={has_alert}, lỗi liên tiếp={failures}, yêu cầu nâng={upgrade_requested}"
-        )
-    if failures >= STRONGEST_AT_FAILURES:
-        model, effort, why = STRONGEST, "medium", f"bế tắc {failures} lỗi liên tiếp"
+    # Bước đơn giản: tắt suy nghĩ (token suy nghĩ tính vào output, ~750 token/lượt ở mức "low").
+    model, effort, why = CHEAP, "none", "bước đọc nhãn / thao tác đơn giản"
+    if context_id in ("khi_ap", "thu_ngan") or has_otp_input or has_alert:
+        model, effort, why = MID, "low", f"bối cảnh nhạy cảm ({context_id or 'otp'}), alert={has_alert}"
+    if failures >= ESCALATE_AT_FAILURES or upgrade_requested:
+        model, effort, why = STRONG, "low", f"nâng bậc: lỗi liên tiếp={failures}, yêu cầu nâng={upgrade_requested}"
+
+    # Trần tiền chung cho cả 4 phòng: còn ít tiền thì hạ bậc để phòng sau vẫn chạy được.
+    budget = ctx.get("budget_remaining_usd")
+    if isinstance(budget, (int, float)):
+        if budget < LOW_BUDGET_USD and model in (STRONG, STRONGEST):
+            model, why = MID, why + f"; hạ bậc vì ngân sách còn ${budget:.3f}"
+        if budget < CRITICAL_BUDGET_USD:
+            model, effort, why = CHEAP, "none", why + f"; ngân sách cạn (${budget:.3f})"
 
     return {
         "model": _safe_model(model),
         "reasoning_effort": effort,
-        "max_output_tokens": MAX_OUTPUT_TOKENS,
+        "max_output_tokens": MAX_OUTPUT_TOKENS if effort != "none" else MAX_OUTPUT_TOKENS_NO_THINK,
         "temperature": 0.0,
         "send_image": False,
         "use_visual_decision": shelf,

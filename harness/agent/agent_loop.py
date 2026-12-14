@@ -91,6 +91,50 @@ def _loop_problem(action: Mapping[str, Any], snapshot: Snapshot, recent: list[st
     )
 
 
+def _memory_value(memory: Mapping[str, Any], key: str, compartment: str) -> str:
+    """Giá trị `key` trong một ngăn bộ nhớ (`verified_facts` / `unverified_hypotheses`, dạng list hoặc dict)."""
+    box = memory.get(compartment)
+    entries = box.values() if isinstance(box, Mapping) else (box if isinstance(box, list) else [])
+    for e in entries:
+        if isinstance(e, Mapping) and e.get("key") == key:
+            return str(e.get("value") or "")
+    return ""
+
+
+def _lock_problem(action: Mapping[str, Any], ctx: Mapping[str, Any]) -> str:
+    """Chặn mở khóa đoán mò: tổ hợp phải khớp chữ số ngăn thẻ và mã tem đã đọc trong bộ nhớ."""
+    if str(action.get("type") or "") != "set_lock_wheels":
+        return ""
+    code = re.sub(r"\D", "", str(action.get("code") or ""))
+    if len(code) != 3:
+        return "set_lock_wheels cần đúng 3 chữ số trong trường code."
+    memory = ctx.get("memory") or {}
+    if not isinstance(memory, Mapping):
+        return ""
+    digit = str(memory.get("drawer_digit") or _memory_value(memory, "drawer_digit", "verified_facts"))
+    if not digit:
+        return (
+            "Chưa có chữ số đầu của tổ hợp trong verified_facts: mở đồ vật ngăn thẻ / ngăn kéo và bấm nút "
+            "kéo / mở bên trong để đọc số. KHÔNG mở khóa khi chưa đủ dữ kiện (mở sai bị phạt)."
+        )
+    if code[0] != digit:
+        return f"Chữ số đầu của tổ hợp phải là {digit} (đọc từ ngăn thẻ), không phải {code[0]}."
+    stamp = (
+        str(memory.get("selected_stamp") or "")
+        or _memory_value(memory, "selected_stamp", "verified_facts")
+        or _memory_value(memory, "selected_stamp_candidate", "unverified_hypotheses")
+    )
+    stamp_digits = re.sub(r"\D", "", stamp)
+    if not stamp_digits:
+        return (
+            "Chưa đọc mã tem trên gáy ấn bản đúng: chọn ấn bản theo kết quả thị giác, đọc mã tem ở cận cảnh, "
+            "rồi mới mở khóa."
+        )
+    if len(stamp_digits) >= 2 and code[1:] != stamp_digits[-2:]:
+        return f"Hai chữ số sau của tổ hợp phải lấy từ mã tem {stamp} ({stamp_digits[-2:]}), không phải {code[1:]}."
+    return ""
+
+
 def _problem(action: dict[str, Any] | None, snapshot: Snapshot, vision_on: bool = False) -> str:
     """Trả mô tả lỗi (rỗng nếu hành động dùng được)."""
     if action is None:
@@ -162,13 +206,13 @@ def run_agent_step(
         action = _extract_action(resp)
         problem = _problem(action, snapshot, bool(route.get("use_visual_decision")))
         if not problem and action is not None:
-            problem = _loop_problem(action, snapshot, recent)
+            problem = _lock_problem(action, ctx) or _loop_problem(action, snapshot, recent)
         if not problem:
             return action
         # Chỉ giữ làm phương án dự phòng các hành động không gây hại (không giữ visual_triage_shelf sai chỗ:
-        # runtime sẽ đánh trượt cả phòng với VISION_FAILED).
+        # runtime sẽ đánh trượt cả phòng với VISION_FAILED; không giữ set_lock_wheels sai mã: mở khóa đoán mò).
         atype = str(action.get("type") or "") if action is not None else ""
-        if action is not None and atype in _VALID_TYPES and atype != "visual_triage_shelf":
+        if action is not None and atype in _VALID_TYPES and atype not in ("visual_triage_shelf", "set_lock_wheels"):
             best = best or action
         feedback = problem
 
