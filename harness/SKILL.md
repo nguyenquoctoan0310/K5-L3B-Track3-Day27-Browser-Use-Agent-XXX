@@ -3,7 +3,7 @@
 ## Quy tắc chung (mọi khu vực)
 - **Mục tiêu mỗi bước = tiến độ.** Trước khi chọn hành động, tự hỏi: "phòng này cần những dữ kiện nào, dữ kiện nào đã có trong `<verified_facts>` / `<room_context>`, còn thiếu gì?". Đủ dữ kiện → thao tác ngay với trạm / biểu mẫu; thiếu → mở đúng MỘT đồ vật chứa dữ kiện đó.
 - **Nhận diện khu vực bằng cấu trúc, không bằng thứ tự hay tên riêng:** thứ tự phòng, tên phòng, tên đồ vật và câu chữ đổi giữa các đề. Dựa vào `context_id`, vai trò điều khiển (ô `password`, nhiều ảnh cùng vùng, `combobox` + `fieldset`, ô `autocomplete="one-time-code"`) và nghĩa của nhãn.
-- **Cận cảnh:** mỗi lúc chỉ mở 1 tấm; đọc xong thì bấm "Cất lại: …" rồi mới mở đồ vật khác. Đồ vật đã đọc (có trong `<room_context>` hoặc `note:` của `<verified_facts>`) thì KHÔNG mở lại để đọc lần nữa.
+- **Cận cảnh:** mỗi lúc chỉ mở 1 tấm; đọc xong thì bấm "Cất lại: …" rồi mới mở đồ vật khác. Nội dung đầy đủ của đồ vật đã đọc nằm ở `note:<tên>` trong `<verified_facts>` (bản trong `<room_context>` có thể bị cắt) — dùng nó thay vì mở lại; chỉ mở lại khi thiếu note hoặc note dừng giữa chừng.
 - **Hộp thoại `in_dialog=true` đang mở:** đóng bằng nút đóng hiển thị trong hộp thoại trước khi bấm đồ vật nền.
 - **Không bấm:** nút cửa sang phòng khác (cửa tự mở khi xong phòng), nút "Copy …", nút phát / tắt lời dẫn, liên kết điều hướng, nút mở điện thoại / trang ngoài `domain_allow_list`.
 - **Chống lặp:** không lặp lại thao tác đã có trong `tried_actions_log` mà trang không đổi. Hai lần không tiến triển → đổi cách: đọc lại `visible_text`, kiểm tra ô còn trống, kiểm tra `region`.
